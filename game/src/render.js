@@ -1,141 +1,871 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720 playfield
-// is scaled to fit the window and centred, the margin filled with the backdrop colour. Flat
-// rectangles and circles, canvas text for the HUD and the panels. Text that holds a number is
-// rebuilt only when the number changes, so a frame allocates nothing.
-import { FIELD, FONT, LIVES, PALETTE } from './config.js';
-import { KIND_COIN } from './world.js';
+// Canvas drawing: the workshop backdrop, parts and joints, dust and debris,
+// the toolbar, the HUD, the title screen and the cleared-challenge banner.
+import {
+  ACTION_BUTTONS,
+  GROUND_TOP,
+  PALETTE,
+  PART_BUTTONS,
+  TOOLBAR_H,
+  TOOLBAR_Y,
+  VIEW_H,
+  VIEW_W,
+} from './config.js';
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_OVER = 'over';
+const TAU = Math.PI * 2;
 
-/** The panel's width; its height grows with its lines: room for the title, the lines and the prompt. */
-const PANEL = { width: 600, top: 134, line: 34, bottom: 70 };
-const LIFE_SIZE = 20;
-const LIFE_GAP = 8;
+const MATERIAL = {
+  wood: { fill: '#b87b42', dark: '#744a25', light: '#dca66a', grain: 'rgba(74, 43, 18, 0.35)' },
+  stone: { fill: '#8794a2', dark: '#586472', light: '#b6c1cb', grain: 'rgba(45, 55, 66, 0.3)' },
+  steel: { fill: '#5b6c7e', dark: '#394754', light: '#9db2c4', grain: 'rgba(220, 235, 248, 0.22)' },
+  motor: { fill: '#d7812c', dark: '#7d4612', light: '#ffb45c', grain: 'rgba(80, 40, 4, 0.35)' },
+  ball: { fill: '#c9d4e0', dark: '#6d7c8d', light: '#ffffff', grain: 'rgba(90, 110, 130, 0.35)' },
+  ground: { fill: '#243341', dark: '#16212c', light: '#3c5568', grain: 'rgba(190, 220, 245, 0.06)' },
+  cliff: { fill: '#22303d', dark: '#131d27', light: '#3b566b', grain: 'rgba(190, 220, 245, 0.05)' },
+};
 
-function cachedLabel(prefix) {
-  let value = -1;
-  let text = '';
-  return function label(next) {
-    if (next !== value) {
-      value = next;
-      text = prefix + next;
-    }
-    return text;
-  };
+function rr(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
 }
 
-export function createRenderer(canvas) {
-  const context = canvas.getContext('2d');
-  const view = { scale: 1, x: 0, y: 0 };
-  const scoreLabel = cachedLabel('Score ');
-  const levelLabel = cachedLabel('Level ');
-  const finalLabel = cachedLabel('Score ');
-  const bestLabel = cachedLabel('Best ');
+function star(ctx, cx, cy, outer, inner) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outer : inner;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
 
-  function resize() {
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.round(window.innerWidth * ratio);
-    const height = Math.round(window.innerHeight * ratio);
-    canvas.width = width;
-    canvas.height = height;
-    view.scale = Math.min(width / FIELD.width, height / FIELD.height);
-    view.x = (width - FIELD.width * view.scale) / 2;
-    view.y = (height - FIELD.height * view.scale) / 2;
+function coin(ctx, x, y, r) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fillStyle = PALETTE.accent;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.55, 0, TAU);
+  ctx.fillStyle = 'rgba(90, 54, 6, 0.55)';
+  ctx.fill();
+}
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.dpr = 1;
+    this.fit = 1;
+    this.ox = 0;
+    this.oy = 0;
+    this.resize();
+    this.handleResize = () => this.resize();
+    window.addEventListener('resize', this.handleResize);
   }
 
-  const fonts = new Map();
-  function text(value, x, y, size, color, align) {
-    if (!fonts.has(size)) fonts.set(size, `${size}px ${FONT}`);
-    context.font = fonts.get(size);
-    context.fillStyle = color;
-    context.textAlign = align;
-    context.fillText(value, x, y);
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = rect.width > 0 ? rect.width : VIEW_W;
+    const cssH = rect.height > 0 ? rect.height : VIEW_H;
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.max(1, Math.round(cssW * dpr));
+    this.canvas.height = Math.max(1, Math.round(cssH * dpr));
+    this.dpr = dpr;
+    this.fit = Math.min(cssW / VIEW_W, cssH / VIEW_H);
+    this.ox = (cssW - VIEW_W * this.fit) / 2;
+    this.oy = (cssH - VIEW_H * this.fit) / 2;
   }
 
-  function drawField(state) {
-    context.fillStyle = PALETTE.sky;
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
-    context.fillStyle = PALETTE.ground;
-    context.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
+  /** Window coordinates to design coordinates. */
+  toWorld(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - this.ox) / this.fit,
+      y: (clientY - rect.top - this.oy) / this.fit,
+    };
+  }
 
-    const items = state.items;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      if (item.kind === KIND_COIN) {
-        context.fillStyle = PALETTE.coin;
-        context.beginPath();
-        context.arc(item.x + item.width / 2, item.y + item.height / 2, item.width / 2, 0, Math.PI * 2);
-        context.fill();
+  draw(world) {
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#070b11';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(this.dpr * this.fit, 0, 0, this.dpr * this.fit, this.dpr * this.ox, this.dpr * this.oy);
+
+    const shake = world.shake || 0;
+    if (shake > 0.2) {
+      ctx.save();
+      ctx.translate(Math.sin(world.frame * 1.7) * shake, Math.cos(world.frame * 2.3) * shake * 0.6);
+    }
+
+    this.drawBackdrop(ctx, world);
+    this.drawDecor(ctx, world);
+    this.drawTerrain(ctx, world);
+    this.drawBodies(ctx, world);
+    this.drawParticles(ctx, world);
+    this.drawPreview(ctx, world);
+    ctx.restore();
+
+    this.drawHud(ctx, world);
+    this.drawToolbar(ctx, world);
+
+    if (world.screen === 'title') this.drawTitle(ctx, world);
+    else if (world.state.won) this.drawResult(ctx, world);
+    else this.drawMessage(ctx, world);
+
+    this.drawVignette(ctx);
+  }
+
+  // ---------------------------------------------------------------- world
+
+  drawBackdrop(ctx, world) {
+    const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    g.addColorStop(0, PALETTE.skyTop);
+    g.addColorStop(0.7, PALETTE.skyBottom);
+    g.addColorStop(1, '#101a24');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Grid paper.
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= VIEW_W; x += 40) {
+      ctx.strokeStyle = x % 200 === 0 ? PALETTE.gridBold : PALETTE.grid;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, TOOLBAR_Y);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= TOOLBAR_Y; y += 40) {
+      ctx.strokeStyle = y % 200 === 0 ? PALETTE.gridBold : PALETTE.grid;
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(VIEW_W, y + 0.5);
+      ctx.stroke();
+    }
+
+    // Distant workshop silhouettes.
+    ctx.fillStyle = 'rgba(24, 40, 55, 0.65)';
+    const skyline = [
+      [70, 470, 60, 140],
+      [140, 505, 90, 105],
+      [250, 445, 44, 165],
+      [300, 520, 120, 90],
+      [900, 480, 70, 130],
+      [980, 515, 110, 95],
+      [1110, 455, 54, 155],
+      [1180, 505, 90, 105],
+    ];
+    for (const [x, y, w, h] of skyline) ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(120, 160, 190, 0.12)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 400);
+    ctx.lineTo(VIEW_W, 400);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(1030, 410, 52, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(1030, 410, 20, 0, TAU);
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU;
+      ctx.beginPath();
+      ctx.moveTo(1030 + Math.cos(a) * 20, 410 + Math.sin(a) * 20);
+      ctx.lineTo(1030 + Math.cos(a) * 52, 410 + Math.sin(a) * 52);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    for (let i = 0; i < 22; i++) {
+      const x = (i * 137 + 41) % VIEW_W;
+      const y = (i * 71 + 30) % 330;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  drawDecor(ctx, world) {
+    const kind = world.state.challenge.kind;
+    if (kind === 'tower') {
+      const y = world.state.challenge.beaconY;
+      ctx.save();
+      ctx.setLineDash([9, 9]);
+      ctx.strokeStyle = 'rgba(255, 182, 72, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(20, y);
+      ctx.lineTo(VIEW_W - 20, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255, 182, 72, 0.9)';
+      ctx.font = '600 12px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('BEACON LINE', 26, y - 10);
+      const cx = 640;
+      ctx.globalAlpha = 0.75 + Math.sin(world.frame * 0.08) * 0.25;
+      star(ctx, cx, y, 16, 7);
+      ctx.fillStyle = PALETTE.accent;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
+    if (kind === 'bridge') {
+      const x = world.state.challenge.flagX;
+      ctx.save();
+      ctx.strokeStyle = '#96a9ba';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x, GROUND_TOP + 2);
+      ctx.lineTo(x, GROUND_TOP - 118);
+      ctx.stroke();
+      const wave = Math.sin(world.frame * 0.1) * 5;
+      ctx.beginPath();
+      ctx.moveTo(x + 2, GROUND_TOP - 118);
+      ctx.lineTo(x + 66 + wave, GROUND_TOP - 100);
+      ctx.lineTo(x + 2, GROUND_TOP - 78);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.accent;
+      ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(x - 5, GROUND_TOP - 4, 10, 6);
+      ctx.restore();
+    }
+
+    if (kind === 'demolition') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 111, 92, 0.85)';
+      ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('TARGET', 778, GROUND_TOP - 300);
+      ctx.strokeStyle = 'rgba(255, 111, 92, 0.5)';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(780, GROUND_TOP - 290, 80, 290);
+      ctx.restore();
+    }
+  }
+
+  drawTerrain(ctx, world) {
+    for (const body of world.phys.bodies) {
+      if (body.kind !== 'terrain') continue;
+      this.drawBody(ctx, body, true);
+    }
+  }
+
+  drawBodies(ctx, world) {
+    for (const body of world.phys.bodies) {
+      if (body.kind === 'terrain') continue;
+      this.drawBody(ctx, body, false);
+    }
+    this.drawJoints(ctx, world);
+  }
+
+  drawBody(ctx, body, terrain) {
+    const m = MATERIAL[body.material] ?? MATERIAL.wood;
+    ctx.save();
+    ctx.translate(body.x, body.y);
+    ctx.rotate(body.angle);
+
+    if (body.shape === 'circle') {
+      if (body.material === 'ball') {
+        const g = ctx.createRadialGradient(-body.r * 0.35, -body.r * 0.4, body.r * 0.15, 0, 0, body.r);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.45, m.fill);
+        g.addColorStop(1, '#77879a');
+        ctx.beginPath();
+        ctx.arc(0, 0, body.r, 0, TAU);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(52, 68, 84, 0.9)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, body.r * 0.62, 0.4, 2.2);
+        ctx.strokeStyle = 'rgba(90, 110, 130, 0.5)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
       } else {
-        context.fillStyle = PALETTE.block;
-        context.fillRect(item.x, item.y, item.width, item.height);
+        ctx.beginPath();
+        ctx.arc(0, 0, body.r, 0, TAU);
+        ctx.fillStyle = m.fill;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = m.dark;
+        ctx.stroke();
+        // Tyre tread.
+        ctx.beginPath();
+        ctx.arc(0, 0, body.r * 0.8, 0, TAU);
+        ctx.strokeStyle = m.dark;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        // Spokes and hub.
+        ctx.strokeStyle = m.light;
+        ctx.lineWidth = 2.5;
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * TAU;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * body.r * 0.25, Math.sin(a) * body.r * 0.25);
+          ctx.lineTo(Math.cos(a) * body.r * 0.74, Math.sin(a) * body.r * 0.74);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(0, 0, body.r * 0.26, 0, TAU);
+        ctx.fillStyle = body.material === 'motor' ? PALETTE.ink : m.light;
+        ctx.fill();
+        if (body.material === 'motor') {
+          ctx.beginPath();
+          ctx.arc(0, 0, body.r * 0.12, 0, TAU);
+          ctx.fillStyle = '#5a2f05';
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    const { w, h } = body;
+    if (terrain && (body.material === 'ground' || body.material === 'cliff')) {
+      ctx.fillStyle = m.fill;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = m.light;
+      ctx.fillRect(-w / 2, -h / 2, w, 9);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      for (let x = -w / 2; x < w / 2; x += 34) {
+        ctx.beginPath();
+        ctx.moveTo(x, -h / 2 + 9);
+        ctx.lineTo(x + 22, h / 2);
+        ctx.lineTo(x + 30, h / 2);
+        ctx.lineTo(x + 8, -h / 2 + 9);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+      for (let x = -w / 2; x < w / 2; x += 70) {
+        ctx.beginPath();
+        ctx.arc(x + 20, h * 0.18, 3, 0, TAU);
+        ctx.fill();
+      }
+      ctx.strokeStyle = m.dark;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+      return;
+    }
+
+    // Wooden or stone parts.
+    rr(ctx, -w / 2, -h / 2, w, h, Math.min(6, h / 3));
+    ctx.fillStyle = m.fill;
+    ctx.fill();
+    ctx.strokeStyle = m.dark;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    if (body.material === 'wood') {
+      ctx.save();
+      ctx.beginPath();
+      rr(ctx, -w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 4);
+      ctx.clip();
+      ctx.strokeStyle = m.grain;
+      ctx.lineWidth = 1.5;
+      for (let i = 1; i < 4; i++) {
+        const y = -h / 2 + (h * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(-w / 2, y);
+        ctx.bezierCurveTo(-w / 6, y - 3, w / 6, y + 3, w / 2, y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(255, 236, 205, 0.16)';
+      ctx.fillRect(-w / 2 + 3, -h / 2 + 3, w - 6, 3);
+      ctx.restore();
+    } else if (body.material === 'stone') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.fillRect(-w / 2 + 4, -h / 2 + 4, w - 8, 4);
+      ctx.fillStyle = 'rgba(40, 52, 64, 0.4)';
+      for (let i = 0; i < 5; i++) {
+        const x = ((i * 37) % (w - 14)) - w / 2 + 7;
+        const y = ((i * 53) % (h - 14)) - h / 2 + 7;
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6, 0, TAU);
+        ctx.fill();
       }
     }
 
-    const player = state.player;
-    // Blink while invulnerable after a hit: hidden on every other tenth of a second.
-    if (player.invulnerable === 0 || Math.floor(player.invulnerable * 10) % 2 === 1) {
-      context.fillStyle = PALETTE.player;
-      context.fillRect(player.x, player.y, player.width, player.height);
+    // End caps.
+    ctx.fillStyle = m.light;
+    ctx.fillRect(-w / 2 + 2, h / 2 - 5, 6, 3);
+    ctx.fillRect(w / 2 - 8, h / 2 - 5, 6, 3);
+    ctx.restore();
+  }
+
+  drawJoints(ctx, world) {
+    for (const joint of world.phys.joints) {
+      const p = joint.anchorA();
+      const motor = joint.type === 'motor';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, motor ? 7 : 5.5, 0, TAU);
+      ctx.fillStyle = '#2a3541';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = motor ? PALETTE.accent : '#a9bccd';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, motor ? 3.4 : 2.4, 0, TAU);
+      ctx.fillStyle = motor ? PALETTE.accent : '#d6e2ee';
+      ctx.fill();
     }
   }
 
-  function drawHud(state) {
-    context.textBaseline = 'top';
-    text(scoreLabel(state.score), 24, 20, 28, PALETTE.text, 'left');
-    text(levelLabel(state.level), FIELD.width / 2, 20, 28, PALETTE.text, 'center');
-    const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
-    text('Lives', firstLife - 12, 20, 28, PALETTE.text, 'right');
-    for (let life = 0; life < LIVES; life += 1) {
-      context.fillStyle = life < state.lives ? PALETTE.player : PALETTE.ground;
-      context.fillRect(firstLife + life * (LIFE_SIZE + LIFE_GAP), 24, LIFE_SIZE, LIFE_SIZE);
+  drawParticles(ctx, world) {
+    for (const p of world.particles) {
+      const a = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.save();
+      ctx.globalAlpha = p.kind === 'dust' ? a * 0.55 : a;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      if (p.kind === 'dust') {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * (0.6 + (1 - a) * 0.9), 0, TAU);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+      } else if (p.kind === 'spark') {
+        ctx.fillStyle = '#ffd08a';
+        ctx.fillRect(-p.size * 0.5, -1.5, p.size, 3);
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.7);
+      }
+      ctx.restore();
     }
   }
 
-  function drawPanel(title, lines, prompt) {
-    const height = PANEL.top + lines.length * PANEL.line + PANEL.bottom;
-    const x = (FIELD.width - PANEL.width) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(x, y, PANEL.width, height);
-    context.textBaseline = 'alphabetic';
-    text(title, FIELD.width / 2, y + 78, 48, PALETTE.text, 'center');
-    for (let index = 0; index < lines.length; index += 1) {
-      text(lines[index], FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, PALETTE.muted, 'center');
+  drawPreview(ctx, world) {
+    const preview = world.preview;
+    if (!preview) return;
+    const at = world.placementOf(preview);
+    const part = preview.part;
+    const affordable = world.canAfford(part);
+    const snap = world.findSnap({
+      shape: part.shape,
+      x: at.x,
+      y: at.y,
+      angle: at.angle,
+      w: part.w,
+      h: part.h,
+      r: part.r,
+      isStatic: false,
+      vertices() {
+        const hw = part.w / 2;
+        const hh = part.h / 2;
+        const c = Math.cos(at.angle);
+        const s = Math.sin(at.angle);
+        return [
+          { x: at.x + -hw * c - -hh * s, y: at.y + -hw * s + -hh * c },
+          { x: at.x + hw * c - -hh * s, y: at.y + hw * s + -hh * c },
+          { x: at.x + hw * c - hh * s, y: at.y + hw * s + hh * c },
+          { x: at.x + -hw * c - hh * s, y: at.y + -hw * s + hh * c },
+        ];
+      },
+    });
+
+    ctx.save();
+    ctx.globalAlpha = affordable ? 0.62 : 0.35;
+    ctx.translate(at.x, at.y);
+    ctx.rotate(at.angle);
+    if (part.shape === 'circle') {
+      ctx.beginPath();
+      ctx.arc(0, 0, part.r, 0, TAU);
+      ctx.fillStyle = affordable ? PALETTE.accentSoft : 'rgba(255, 111, 92, 0.2)';
+      ctx.fill();
+      ctx.strokeStyle = affordable ? PALETTE.accent : PALETTE.danger;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      rr(ctx, -part.w / 2, -part.h / 2, part.w, part.h, 5);
+      ctx.fillStyle = affordable ? PALETTE.accentSoft : 'rgba(255, 111, 92, 0.2)';
+      ctx.fill();
+      ctx.strokeStyle = affordable ? PALETTE.accent : PALETTE.danger;
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
-    text(prompt, FIELD.width / 2, y + height - 40, 24, PALETTE.coin, 'center');
+    ctx.restore();
+
+    // Snap bolts.
+    if (snap) {
+      ctx.beginPath();
+      ctx.arc(snap.anchor.x, snap.anchor.y, 12, 0, TAU);
+      ctx.strokeStyle = PALETTE.good;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(snap.anchor.x, snap.anchor.y, 4, 0, TAU);
+      ctx.fillStyle = PALETTE.good;
+      ctx.fill();
+    }
+
+    ctx.fillStyle = affordable ? PALETTE.ink : PALETTE.danger;
+    ctx.font = '600 12px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    const label = affordable ? `${part.name} · ${part.cost}` : 'NOT ENOUGH COINS';
+    ctx.fillText(label, at.x, at.y - (part.shape === 'circle' ? part.r : part.h / 2) - 12);
   }
 
-  const TITLE_LINES = ['Dodge the red blocks. Catch the gold coins.', 'Move with ← → or A D.  Pause with P.', ''];
-  const PAUSED_LINES = ['The blocks will wait for you.'];
-  const OVER_LINES = ['', ''];
+  drawVignette(ctx) {
+    const g = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.35, VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.95);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0.38)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
 
-  /** Paint one frame: the field, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best) {
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = PALETTE.backdrop;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    drawField(state);
-    if (screen === SCREEN_TITLE) {
-      TITLE_LINES[2] = bestLabel(best);
-      drawPanel('Block Dodger', TITLE_LINES, 'Press Space or click to start');
-      return;
+  // ---------------------------------------------------------------- chrome
+
+  panel(ctx, x, y, w, h) {
+    rr(ctx, x, y, w, h, 10);
+    ctx.fillStyle = PALETTE.panel;
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.panelEdge;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  drawHud(ctx, world) {
+    const s = world.state;
+    const ch = s.challenge;
+
+    this.panel(ctx, 20, 16, 486, 100);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = '800 22px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('TOPPLEWORKS', 38, 48);
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText(ch.tag, 247, 47);
+
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = '700 18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(ch.name, 38, 78);
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = '500 12px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(ch.goal, 38, 99);
+
+    this.panel(ctx, 866, 16, 394, 100);
+    const cols = [
+      { label: 'COINS', value: world.remaining, x: 890 },
+      { label: s.won ? 'SCORE' : 'SCORE', value: s.score, x: 1030 },
+      { label: 'STARS', value: null, x: 1170 },
+    ];
+    for (const col of cols) {
+      ctx.fillStyle = PALETTE.muted;
+      ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(col.label, col.x, 45);
+      if (col.value !== null) {
+        ctx.fillStyle = col.label === 'SCORE' ? PALETTE.accent : PALETTE.ink;
+        ctx.font = '700 26px ui-monospace, Menlo, Consolas, monospace';
+        ctx.fillText(String(col.value), col.x, 77);
+      }
     }
-    drawHud(state);
-    if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
-    else if (screen === SCREEN_OVER) {
-      OVER_LINES[0] = finalLabel(state.score);
-      OVER_LINES[1] = bestLabel(best);
-      drawPanel('Game over', OVER_LINES, 'Press Space or click to play again');
+    // Stars.
+    for (let i = 0; i < 3; i++) {
+      star(ctx, 1176 + i * 28, 68, 11, 4.6);
+      if (i < s.stars) {
+        ctx.fillStyle = PALETTE.accent;
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(143, 163, 184, 0.5)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // Running / paused chip.
+    ctx.textAlign = 'center';
+    const running = s.running;
+    const label = s.won ? 'CLEARED' : running ? 'SIMULATING' : 'BUILD MODE';
+    ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
+    const chipW = 118;
+    rr(ctx, VIEW_W / 2 - chipW / 2, 22, chipW, 26, 13);
+    ctx.fillStyle = s.won ? 'rgba(127, 217, 154, 0.14)' : running ? 'rgba(255, 182, 72, 0.14)' : 'rgba(143, 163, 184, 0.12)';
+    ctx.fill();
+    ctx.strokeStyle = s.won ? 'rgba(127, 217, 154, 0.7)' : running ? 'rgba(255, 182, 72, 0.7)' : 'rgba(143, 163, 184, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = s.won ? PALETTE.good : running ? PALETTE.accent : PALETTE.muted;
+    ctx.fillText(label, VIEW_W / 2, 39);
+  }
+
+  drawToolbar(ctx, world) {
+    const top = TOOLBAR_Y;
+    ctx.fillStyle = 'rgba(10, 17, 25, 0.97)';
+    ctx.fillRect(0, top, VIEW_W, TOOLBAR_H);
+    ctx.strokeStyle = PALETTE.panelEdge;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, top + 0.5);
+    ctx.lineTo(VIEW_W, top + 0.5);
+    ctx.stroke();
+
+    for (const btn of PART_BUTTONS) {
+      const part = btn.part;
+      const selected = world.selected === part.id;
+      const affordable = world.canAfford(part);
+      rr(ctx, btn.x, btn.y, btn.w, btn.h, 9);
+      ctx.fillStyle = selected ? PALETTE.accentSoft : 'rgba(255, 255, 255, 0.035)';
+      ctx.fill();
+      ctx.strokeStyle = selected ? PALETTE.accent : 'rgba(126, 168, 205, 0.18)';
+      ctx.lineWidth = selected ? 2 : 1;
+      ctx.stroke();
+      ctx.globalAlpha = affordable ? 1 : 0.42;
+
+      // Icon.
+      ctx.save();
+      ctx.translate(btn.x + 30, btn.y + btn.h / 2);
+      const m = MATERIAL[part.material] ?? MATERIAL.wood;
+      if (part.shape === 'circle') {
+        ctx.beginPath();
+        ctx.arc(0, 0, 16, 0, TAU);
+        ctx.fillStyle = m.fill;
+        ctx.fill();
+        ctx.strokeStyle = m.dark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, TAU);
+        ctx.fillStyle = part.material === 'motor' ? PALETTE.ink : m.light;
+        ctx.fill();
+        ctx.strokeStyle = m.light;
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * TAU;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 6, Math.sin(a) * 6);
+          ctx.lineTo(Math.cos(a) * 13, Math.sin(a) * 13);
+          ctx.stroke();
+        }
+      } else {
+        rr(ctx, -19, -7, 38, 14, 3);
+        ctx.fillStyle = m.fill;
+        ctx.fill();
+        ctx.strokeStyle = m.dark;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        if (part.material === 'wood') {
+          ctx.strokeStyle = m.grain;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-16, -2);
+          ctx.lineTo(16, -2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(-16, 3);
+          ctx.lineTo(16, 3);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = PALETTE.ink;
+      ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(part.name, btn.x + 54, btn.y + 30);
+      ctx.fillStyle = PALETTE.muted;
+      ctx.font = '500 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(part.note, btn.x + 54, btn.y + 47);
+      coin(ctx, btn.x + 59, btn.y + 63, 5);
+      ctx.fillStyle = affordable ? PALETTE.accent : PALETTE.danger;
+      ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
+      ctx.fillText(String(part.cost), btn.x + 68, btn.y + 67);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(143, 163, 184, 0.7)';
+      ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+      ctx.fillText(part.key, btn.x + btn.w - 10, btn.y + 18);
+      ctx.globalAlpha = 1;
+    }
+
+    for (const btn of ACTION_BUTTONS) {
+      const isRun = btn.key === 'run';
+      const isYard = btn.key === 'yard';
+      rr(ctx, btn.x, btn.y, btn.w, btn.h, 9);
+      if (isRun) {
+        ctx.fillStyle = world.state.running ? 'rgba(255, 111, 92, 0.16)' : PALETTE.accent;
+        ctx.fill();
+        ctx.strokeStyle = world.state.running ? PALETTE.danger : '#ffd08a';
+      } else {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(126, 168, 205, 0.22)';
+      }
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      if (isRun) {
+        ctx.fillStyle = world.state.running ? PALETTE.danger : '#2a1a05';
+        ctx.font = '800 19px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(world.state.won ? 'AGAIN' : world.state.running ? 'PAUSE' : 'RUN', btn.x + btn.w / 2, btn.y + 38);
+        ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+        ctx.fillText('SPACE', btn.x + btn.w / 2, btn.y + 58);
+      } else if (isYard) {
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText('NEXT YARD', btn.x + btn.w / 2, btn.y + 32);
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = '500 10px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(world.state.challenge.name, btn.x + btn.w / 2, btn.y + 50);
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+        ctx.fillText('C', btn.x + btn.w - 12, btn.y + 18);
+      } else {
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = '700 16px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(btn.label, btn.x + btn.w / 2, btn.y + 36);
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+        ctx.fillText('R', btn.x + btn.w / 2, btn.y + 56);
+      }
     }
   }
 
-  resize();
-  window.addEventListener('resize', resize);
-  return { draw };
+  drawMessage(ctx, world) {
+    const s = world.state;
+    if (!s.message) return;
+    const alpha = Math.min(1, s.messageTimer * 2);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '700 16px "Segoe UI", system-ui, sans-serif';
+    const w = Math.min(760, Math.max(240, ctx.measureText(s.message).width + 56));
+    const x = VIEW_W / 2 - w / 2;
+    rr(ctx, x, 126, w, 42, 21);
+    ctx.fillStyle = 'rgba(10, 17, 25, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.panelEdge;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.ink;
+    ctx.textAlign = 'center';
+    ctx.fillText(s.message, VIEW_W / 2, 153);
+    ctx.restore();
+  }
+
+  drawTitle(ctx, world) {
+    const frame = world.frame;
+    // Soft wash behind the wordmark only, so the built yard stays visible.
+    const g = ctx.createLinearGradient(0, 40, 0, 300);
+    g.addColorStop(0, 'rgba(7, 12, 18, 0.78)');
+    g.addColorStop(1, 'rgba(7, 12, 18, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 40, VIEW_W, 260);
+
+    ctx.textAlign = 'center';
+    ctx.save();
+    ctx.shadowColor = 'rgba(255, 170, 60, 0.45)';
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = '900 88px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('TOPPLEWORKS', VIEW_W / 2, 170);
+    ctx.restore();
+
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = '600 17px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText('BUILD IT  ·  ROLL IT  ·  WATCH IT FALL', VIEW_W / 2, 204);
+
+    ctx.fillStyle = 'rgba(255, 182, 72, 0.85)';
+    ctx.fillRect(VIEW_W / 2 - 90, 222, 180, 2);
+
+    const pulse = 0.55 + Math.sin(frame * 0.07) * 0.35;
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = '700 19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('CLICK ANYWHERE TO OPEN THE YARD', VIEW_W / 2, 268);
+    ctx.globalAlpha = 1;
+
+    // Controls card, bottom left above the toolbar.
+    this.panel(ctx, 24, 440, 400, 144);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText('HOW TO PLAY', 44, 466);
+    const lines = [
+      ['DRAG', 'from a bolt to raise a part'],
+      ['1 – 5', 'pick beam, plank, stone, wheel, motor'],
+      ['SPACE', 'run / pause the machines'],
+      ['R / C / ESC', 'reset · next yard · title'],
+    ];
+    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+    lines.forEach(([key, text], i) => {
+      const y = 492 + i * 22;
+      ctx.fillStyle = PALETTE.accent;
+      ctx.fillText(key, 44, y);
+      ctx.fillStyle = PALETTE.muted;
+      ctx.fillText(text, 132, y);
+    });
+  }
+
+  drawResult(ctx, world) {
+    const s = world.state;
+    const x = 356;
+    const y = 92;
+    const w = 568;
+    const h = 300;
+    ctx.save();
+    rr(ctx, x, y, w, h, 16);
+    ctx.fillStyle = 'rgba(11, 19, 28, 0.94)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 182, 72, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText('CHALLENGE CLEARED', VIEW_W / 2, y + 38);
+
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(s.challenge.name, VIEW_W / 2, y + 78);
+
+    for (let i = 0; i < 3; i++) {
+      const filled = i < s.stars;
+      star(ctx, VIEW_W / 2 - 52 + i * 52, y + 122, 20, 8.5);
+      if (filled) {
+        ctx.fillStyle = PALETTE.accent;
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(143, 163, 184, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = '600 11px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText('SCORE', VIEW_W / 2, y + 170);
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = '800 46px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText(String(s.score), VIEW_W / 2, y + 216);
+
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`${world.remaining} coins left  ·  ${s.time.toFixed(1)}s  ·  ${s.parts} parts`, VIEW_W / 2, y + 246);
+    ctx.fillText(s.message, VIEW_W / 2, y + 268);
+
+    ctx.fillStyle = 'rgba(143, 163, 184, 0.85)';
+    ctx.font = '600 11px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillText('R REBUILD  ·  C NEXT YARD  ·  ESC TITLE', VIEW_W / 2, y + 288);
+    ctx.restore();
+  }
 }
