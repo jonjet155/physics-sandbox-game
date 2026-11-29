@@ -7,7 +7,6 @@ import {
   PART_BY_ID,
   SNAP_RADIUS,
   STEP,
-  TOOLBAR_Y,
   VIEW_W,
 } from './config.js';
 import { Body, Joint, PhysicsWorld, clamp } from './physics.js';
@@ -325,8 +324,10 @@ export class GameWorld {
 
   placementOf(preview) {
     const part = preview.part;
+    // The lower clamp rests the part on the yard floor, not the toolbar.
+    const maxY = GROUND_TOP - (part.shape === 'circle' ? part.r : part.h / 2);
     const x = clamp(preview.end.x, 24, VIEW_W - 24);
-    const y = clamp(preview.end.y, 26, TOOLBAR_Y - 12);
+    const y = clamp(preview.end.y, 26, maxY);
     if (part.shape === 'circle') {
       return { x, y, angle: 0, shape: 'circle', r: part.r };
     }
@@ -334,12 +335,12 @@ export class GameWorld {
     const dy = preview.end.y - preview.start.y;
     const dist = Math.hypot(dx, dy);
     if (dist < 18) {
-      return { x: clamp(preview.start.x + part.w / 2, 24, VIEW_W - 24), y: clamp(preview.start.y, 26, TOOLBAR_Y - 12), angle: 0, shape: 'rect' };
+      return { x: clamp(preview.start.x + part.w / 2, 24, VIEW_W - 24), y: clamp(preview.start.y, 26, maxY), angle: 0, shape: 'rect' };
     }
     const angle = snapAngle(Math.atan2(dy, dx));
     return {
       x: clamp(preview.start.x + Math.cos(angle) * (part.w / 2), 24, VIEW_W - 24),
-      y: clamp(preview.start.y + Math.sin(angle) * (part.w / 2), 26, TOOLBAR_Y - 12),
+      y: clamp(preview.start.y + Math.sin(angle) * (part.w / 2), 26, maxY),
       angle,
       shape: 'rect',
     };

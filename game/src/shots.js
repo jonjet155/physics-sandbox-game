@@ -69,8 +69,9 @@ function latticeTower(world, cx, baseY, levels, opts = {}) {
   return { base, beams, leftX, rightX, last: lowerAnchor, lastLeft: lowerLeft, lastRight: lowerRight };
 }
 
-function wheeledRig(world, cx, cy, driveSide = 'right') {
-  const deck = part(world, 'plank', cx, cy);
+function wheeledRig(world, cx, driveSide = 'right') {
+  // The deck rides above the wheel tops instead of swallowing them.
+  const deck = part(world, 'plank', cx, GROUND_TOP - 49);
   const leftX = cx - 50;
   const rightX = cx + 50;
   const leftMotor = driveSide === 'left';
@@ -87,8 +88,9 @@ function titleScene(world) {
   prepare(world, 0);
 
   // A finished little yard behind the wordmark: lattice tower, cart, loose stock.
-  latticeTower(world, 880, GROUND_TOP - 26, 3);
-  wheeledRig(world, 700, 566, 'right');
+  const tower = latticeTower(world, 900, GROUND_TOP - 26, 2);
+  part(world, 'plank', 900, tower.last.left.y - 7, 0.04);
+  wheeledRig(world, 700, 'right');
 
   part(world, 'beam', 590, GROUND_TOP - 9, -0.08);
   const stock = part(world, 'stone', 500, GROUND_TOP - 26);
@@ -116,7 +118,7 @@ function buildScene(world) {
   const tower = latticeTower(world, 330, GROUND_TOP - 26, 2);
 
   // A cart waiting in the yard, and loose stock lying about.
-  wheeledRig(world, 800, 566, 'right');
+  wheeledRig(world, 800, 'right');
   part(world, 'stone', 560, GROUND_TOP - 26);
   part(world, 'beam', 250, GROUND_TOP - 10, 0.12);
   part(world, 'plank', 620, GROUND_TOP - 7, -0.04);
@@ -142,11 +144,12 @@ function collapseScene(world) {
   prepare(world, 0);
   world.screen = 'build';
 
-  const tower = latticeTower(world, 640, GROUND_TOP - 26, 4, { allCrossbars: true, breakForce: 900000 });
+  const tower = latticeTower(world, 640, GROUND_TOP - 26, 3, { allCrossbars: true, breakForce: 900000 });
   // Cap the tower so it reads as a landmark.
-  const cap = part(world, 'stone', 640, 52);
-  weld(world, tower.lastLeft, cap, tower.leftX, 78, 900000);
-  weld(world, tower.lastRight, cap, tower.rightX, 78, 900000);
+  const capY = tower.last.left.y - 26;
+  const cap = part(world, 'stone', 640, capY);
+  weld(world, tower.lastLeft, cap, tower.leftX, capY + 26, 900000);
+  weld(world, tower.lastRight, cap, tower.rightX, capY + 26, 900000);
 
   world.state.running = true;
   world.state.launched = true;

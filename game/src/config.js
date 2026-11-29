@@ -6,7 +6,8 @@ export const VIEW_H = 720;
 export const STEP = 1 / 120;
 export const GRAVITY = 1500;
 
-export const GROUND_TOP = 610;
+// The yard floor sits above the toolbar so the ground and chasm stay visible.
+export const GROUND_TOP = 552;
 export const TOOLBAR_H = 116;
 export const TOOLBAR_Y = VIEW_H - TOOLBAR_H;
 

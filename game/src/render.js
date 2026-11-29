@@ -118,7 +118,8 @@ export class Renderer {
     this.drawPreview(ctx, world);
     ctx.restore();
 
-    this.drawHud(ctx, world);
+    // The title screen owns the upper space; the HUD returns with the yard.
+    if (world.screen !== 'title') this.drawHud(ctx, world);
     this.drawToolbar(ctx, world);
 
     if (world.screen === 'title') this.drawTitle(ctx, world);
