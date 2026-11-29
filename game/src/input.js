@@ -112,7 +112,7 @@ export function attachInput(canvas, renderer, world) {
       world.notify(world.audio?.muted ? 'SOUND OFF' : 'SOUND ON');
       return;
     }
-    if (key >= '1' && key <= '5') {
+    if (key >= '1' && key <= '7') {
       const boxes = PART_BUTTONS;
       const box = boxes[Number(key) - 1];
       if (box) world.selectPart(box.part.id);

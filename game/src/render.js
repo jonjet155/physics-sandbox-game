@@ -14,13 +14,15 @@ import {
 const TAU = Math.PI * 2;
 
 const MATERIAL = {
-  wood: { fill: '#b87b42', dark: '#744a25', light: '#dca66a', grain: 'rgba(74, 43, 18, 0.35)' },
-  stone: { fill: '#8794a2', dark: '#586472', light: '#b6c1cb', grain: 'rgba(45, 55, 66, 0.3)' },
-  steel: { fill: '#5b6c7e', dark: '#394754', light: '#9db2c4', grain: 'rgba(220, 235, 248, 0.22)' },
-  motor: { fill: '#d7812c', dark: '#7d4612', light: '#ffb45c', grain: 'rgba(80, 40, 4, 0.35)' },
-  ball: { fill: '#c9d4e0', dark: '#6d7c8d', light: '#ffffff', grain: 'rgba(90, 110, 130, 0.35)' },
-  ground: { fill: '#243341', dark: '#16212c', light: '#3c5568', grain: 'rgba(190, 220, 245, 0.06)' },
-  cliff: { fill: '#22303d', dark: '#131d27', light: '#3b566b', grain: 'rgba(190, 220, 245, 0.05)' },
+  wood: { fill: '#c98a48', dark: '#77451f', light: '#efbd7e', grain: 'rgba(74, 43, 18, 0.38)' },
+  stone: { fill: '#94a1af', dark: '#5b6775', light: '#c4ced7', grain: 'rgba(45, 55, 66, 0.3)' },
+  steel: { fill: '#667a8e', dark: '#3b4c5b', light: '#b4c8da', grain: 'rgba(220, 235, 248, 0.22)' },
+  motor: { fill: '#e8872c', dark: '#804611', light: '#ffbf68', grain: 'rgba(80, 40, 4, 0.35)' },
+  ball: { fill: '#d7e1ec', dark: '#6d7c8d', light: '#ffffff', grain: 'rgba(90, 110, 130, 0.35)' },
+  balloon: { fill: '#ff7a5f', dark: '#9c3726', light: '#ffc2a4', grain: 'rgba(120, 40, 20, 0.3)' },
+  rope: { fill: '#d9b477', dark: '#795a2f', light: '#f2d7a4', grain: 'rgba(80, 55, 20, 0.4)' },
+  ground: { fill: '#33684c', dark: '#1d3f2e', light: '#5fa576', grain: 'rgba(220, 255, 225, 0.08)' },
+  cliff: { fill: '#31485b', dark: '#172834', light: '#54748c', grain: 'rgba(190, 220, 245, 0.05)' },
 };
 
 function rr(ctx, x, y, w, h, r) {
@@ -134,10 +136,26 @@ export class Renderer {
   drawBackdrop(ctx, world) {
     const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
     g.addColorStop(0, PALETTE.skyTop);
-    g.addColorStop(0.7, PALETTE.skyBottom);
-    g.addColorStop(1, '#101a24');
+    g.addColorStop(0.34, PALETTE.skyMid);
+    g.addColorStop(0.58, PALETTE.skyBottom);
+    g.addColorStop(0.78, PALETTE.skyHorizon);
+    g.addColorStop(1, '#ffe0ad');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Low sun, warm haze and drifting clouds behind the yard.
+    const sunG = ctx.createRadialGradient(1064, 128, 8, 1064, 128, 190);
+    sunG.addColorStop(0, 'rgba(255, 236, 188, 0.95)');
+    sunG.addColorStop(0.28, 'rgba(255, 220, 160, 0.45)');
+    sunG.addColorStop(1, 'rgba(255, 214, 150, 0)');
+    ctx.fillStyle = sunG;
+    ctx.fillRect(840, 0, 448, 380);
+    ctx.beginPath();
+    ctx.arc(1064, 128, 40, 0, TAU);
+    ctx.fillStyle = PALETTE.sun;
+    ctx.fill();
+
+    this.drawClouds(ctx, world);
 
     // Grid paper.
     ctx.lineWidth = 1;
@@ -156,8 +174,8 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // Distant workshop silhouettes.
-    ctx.fillStyle = 'rgba(24, 40, 55, 0.65)';
+    // Distant workshop silhouettes, hazed by the sky.
+    ctx.fillStyle = 'rgba(34, 58, 78, 0.52)';
     const skyline = [
       [70, 470, 60, 140],
       [140, 505, 90, 105],
@@ -169,7 +187,7 @@ export class Renderer {
       [1180, 505, 90, 105],
     ];
     for (const [x, y, w, h] of skyline) ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = 'rgba(120, 160, 190, 0.12)';
+    ctx.strokeStyle = 'rgba(240, 250, 255, 0.22)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, 400);
@@ -189,12 +207,56 @@ export class Renderer {
       ctx.stroke();
     }
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
     for (let i = 0; i < 22; i++) {
       const x = (i * 137 + 41) % VIEW_W;
       const y = (i * 71 + 30) % 330;
       ctx.fillRect(x, y, 2, 2);
     }
+  }
+
+  /** Fixed cumulus banks; the drift is a slow sine so every screenshot is reproducible. */
+  drawClouds(ctx, world) {
+    const drift = Math.sin((world.frame || 0) * 0.0022) * 8;
+    const clouds = [
+      { x: 96, y: 112, s: 0.9 },
+      { x: 380, y: 56, s: 0.62 },
+      { x: 1126, y: 172, s: 0.62 },
+      { x: 186, y: 338, s: 1.1 },
+      { x: 1024, y: 352, s: 0.95 },
+      { x: 690, y: 436, s: 0.6 },
+    ];
+    for (const c of clouds) {
+      const x = c.x + drift;
+      const y = c.y;
+      const s = c.s;
+      ctx.save();
+      ctx.globalAlpha = 0.82;
+      // Shaded underside first, then the bright body over it.
+      ctx.fillStyle = PALETTE.cloudShade;
+      this.cloudPuffs(ctx, x, y + 10 * s, s, -6 * s);
+      ctx.fillStyle = PALETTE.cloud;
+      this.cloudPuffs(ctx, x, y, s, 0);
+      ctx.restore();
+    }
+  }
+
+  cloudPuffs(ctx, x, y, s, lift) {
+    const puffs = [
+      [-54, 6, 26],
+      [-24, -8, 34],
+      [10, -16, 38],
+      [46, -4, 30],
+      [72, 10, 22],
+    ];
+    for (const [dx, dy, r] of puffs) {
+      ctx.beginPath();
+      ctx.arc(x + dx * s, y + (dy + lift) * s, r * s, 0, TAU);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.ellipse(x + 8 * s, y + 18 * s, 86 * s, 16 * s, 0, 0, TAU);
+    ctx.fill();
   }
 
   drawDecor(ctx, world) {
@@ -245,6 +307,31 @@ export class Renderer {
       ctx.restore();
     }
 
+    if (kind === 'launch') {
+      // Dashed flight arc from the ramp lip, so the goal reads at a glance.
+      ctx.save();
+      ctx.setLineDash([10, 8]);
+      ctx.strokeStyle = 'rgba(255, 244, 214, 0.82)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(1050, GROUND_TOP - 160);
+      ctx.bezierCurveTo(1130, GROUND_TOP - 260, 1190, GROUND_TOP - 268, 1244, GROUND_TOP - 224);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(1244, GROUND_TOP - 224);
+      ctx.lineTo(1222, GROUND_TOP - 236);
+      ctx.lineTo(1228, GROUND_TOP - 210);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 244, 214, 0.9)';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 244, 214, 0.95)';
+      ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('LAUNCH LINE', 902, GROUND_TOP - 266);
+      ctx.restore();
+    }
+
     if (kind === 'demolition') {
       ctx.save();
       ctx.fillStyle = 'rgba(255, 111, 92, 0.85)';
@@ -281,6 +368,54 @@ export class Renderer {
     ctx.rotate(body.angle);
 
     if (body.shape === 'circle') {
+      if (body.material === 'balloon') {
+        const r = body.r;
+        const g = ctx.createRadialGradient(-r * 0.4, -r * 0.5, r * 0.1, 0, 0, r * 1.05);
+        g.addColorStop(0, '#ffd9c4');
+        g.addColorStop(0.45, PALETTE.balloon);
+        g.addColorStop(1, '#b8402c');
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.06, r * 0.94, r * 1.02, 0, 0, TAU);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.06, r * 0.94, r * 1.02, 0, 0, TAU);
+        ctx.clip();
+        ctx.fillStyle = PALETTE.balloonAlt;
+        for (let i = -2; i <= 2; i++) {
+          ctx.beginPath();
+          ctx.ellipse(i * r * 0.42, -r * 0.06, r * 0.1, r * 1.02, 0, 0, TAU);
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.34, -r * 0.3, r * 0.2, r * 0.38, -0.5, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = '#8f3524';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.06, r * 0.94, r * 1.02, 0, 0, TAU);
+        ctx.stroke();
+        // Basket and rigging at the neck.
+        ctx.strokeStyle = '#6b4a24';
+        ctx.lineWidth = 1.5;
+        for (const dx of [-0.34, 0.34]) {
+          ctx.beginPath();
+          ctx.moveTo(dx * r, r * 0.84);
+          ctx.lineTo(dx * r * 0.55, r * 0.98);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#8a5a2a';
+        rr(ctx, -r * 0.34, r * 0.86, r * 0.68, r * 0.2, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#4e3012';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
       if (body.material === 'ball') {
         const g = ctx.createRadialGradient(-body.r * 0.35, -body.r * 0.4, body.r * 0.15, 0, 0, body.r);
         g.addColorStop(0, '#ffffff');
@@ -343,6 +478,18 @@ export class Renderer {
       ctx.fillRect(-w / 2, -h / 2, w, h);
       ctx.fillStyle = m.light;
       ctx.fillRect(-w / 2, -h / 2, w, 9);
+      if (body.material === 'ground') {
+        // Grass fringe on the yard surface.
+        ctx.fillStyle = PALETTE.grassLight;
+        for (let x = -w / 2 + 6; x < w / 2; x += 26) {
+          ctx.beginPath();
+          ctx.moveTo(x, -h / 2 + 1);
+          ctx.lineTo(x + 4, -h / 2 - 7);
+          ctx.lineTo(x + 9, -h / 2 + 1);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
       ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
       for (let x = -w / 2; x < w / 2; x += 34) {
         ctx.beginPath();
@@ -362,6 +509,41 @@ export class Renderer {
       ctx.strokeStyle = m.dark;
       ctx.lineWidth = 3;
       ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (body.material === 'rope') {
+      rr(ctx, -w / 2, -h / 2, w, h, h / 2);
+      ctx.fillStyle = m.fill;
+      ctx.fill();
+      ctx.strokeStyle = m.dark;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.save();
+      rr(ctx, -w / 2 + 1, -h / 2 + 1, w - 2, h - 2, h / 2);
+      ctx.clip();
+      ctx.strokeStyle = m.grain;
+      ctx.lineWidth = 2;
+      for (let x = -w / 2; x < w / 2; x += 9) {
+        ctx.beginPath();
+        ctx.moveTo(x, h / 2);
+        ctx.lineTo(x + 7, -h / 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255, 244, 214, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2 + 4, -h / 2 + 2);
+      ctx.lineTo(w / 2 - 4, -h / 2 + 2);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#6b4a24';
+      for (const ex of [-w / 2 + 5, w / 2 - 5]) {
+        ctx.beginPath();
+        ctx.arc(ex, 0, 4.5, 0, TAU);
+        ctx.fill();
+      }
       ctx.restore();
       return;
     }
@@ -414,6 +596,13 @@ export class Renderer {
   drawJoints(ctx, world) {
     for (const joint of world.phys.joints) {
       const p = joint.anchorA();
+      if (joint.a.material === 'balloon' || joint.b.material === 'balloon' || joint.a.material === 'rope' || joint.b.material === 'rope') {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.5, 0, TAU);
+        ctx.fillStyle = '#5a3d1c';
+        ctx.fill();
+        continue;
+      }
       const motor = joint.type === 'motor';
       ctx.beginPath();
       ctx.arc(p.x, p.y, motor ? 7 : 5.5, 0, TAU);
@@ -433,12 +622,17 @@ export class Renderer {
     for (const p of world.particles) {
       const a = Math.max(0, Math.min(1, p.life / p.maxLife));
       ctx.save();
-      ctx.globalAlpha = p.kind === 'dust' ? a * 0.55 : a;
+      ctx.globalAlpha = p.kind === 'dust' ? a * 0.42 : a;
       ctx.translate(p.x, p.y);
       ctx.rotate(p.angle);
       if (p.kind === 'dust') {
         ctx.beginPath();
         ctx.arc(0, 0, p.size * (0.6 + (1 - a) * 0.9), 0, TAU);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+      } else if (p.kind === 'smoke') {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * (1 + (1 - a) * 0.8), 0, TAU);
         ctx.fillStyle = p.color;
         ctx.fill();
       } else if (p.kind === 'spark') {
@@ -624,27 +818,56 @@ export class Renderer {
       const selected = world.selected === part.id;
       const affordable = world.canAfford(part);
       rr(ctx, btn.x, btn.y, btn.w, btn.h, 9);
-      ctx.fillStyle = selected ? PALETTE.accentSoft : 'rgba(255, 255, 255, 0.035)';
+      ctx.fillStyle = selected ? PALETTE.accentSoft : 'rgba(255, 255, 255, 0.045)';
       ctx.fill();
-      ctx.strokeStyle = selected ? PALETTE.accent : 'rgba(126, 168, 205, 0.18)';
+      ctx.strokeStyle = selected ? PALETTE.accent : 'rgba(126, 168, 205, 0.2)';
       ctx.lineWidth = selected ? 2 : 1;
       ctx.stroke();
       ctx.globalAlpha = affordable ? 1 : 0.42;
 
-      // Icon.
+      // Icon, centred above the label so seven parts fit the bar.
       ctx.save();
-      ctx.translate(btn.x + 30, btn.y + btn.h / 2);
+      ctx.translate(btn.x + btn.w / 2, btn.y + 25);
       const m = MATERIAL[part.material] ?? MATERIAL.wood;
-      if (part.shape === 'circle') {
+      if (part.material === 'balloon') {
         ctx.beginPath();
-        ctx.arc(0, 0, 16, 0, TAU);
+        ctx.ellipse(0, -1, 13, 15, 0, 0, TAU);
+        ctx.fillStyle = m.fill;
+        ctx.fill();
+        ctx.strokeStyle = m.dark;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.balloonAlt;
+        ctx.fillRect(-4, -15, 2.5, 28);
+        ctx.fillRect(2, -15, 2.5, 28);
+        ctx.fillStyle = '#8a5a2a';
+        rr(ctx, -5, 13, 10, 4, 1);
+        ctx.fill();
+      } else if (part.material === 'rope') {
+        rr(ctx, -20, -4, 40, 8, 4);
+        ctx.fillStyle = m.fill;
+        ctx.fill();
+        ctx.strokeStyle = m.dark;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.strokeStyle = m.grain;
+        ctx.lineWidth = 1;
+        for (let x = -16; x < 16; x += 6) {
+          ctx.beginPath();
+          ctx.moveTo(x, 3);
+          ctx.lineTo(x + 5, -3);
+          ctx.stroke();
+        }
+      } else if (part.shape === 'circle') {
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, TAU);
         ctx.fillStyle = m.fill;
         ctx.fill();
         ctx.strokeStyle = m.dark;
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, 5, 0, TAU);
+        ctx.arc(0, 0, 4.5, 0, TAU);
         ctx.fillStyle = part.material === 'motor' ? PALETTE.ink : m.light;
         ctx.fill();
         ctx.strokeStyle = m.light;
@@ -652,12 +875,12 @@ export class Renderer {
         for (let i = 0; i < 4; i++) {
           const a = (i / 4) * TAU;
           ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * 6, Math.sin(a) * 6);
-          ctx.lineTo(Math.cos(a) * 13, Math.sin(a) * 13);
+          ctx.moveTo(Math.cos(a) * 5, Math.sin(a) * 5);
+          ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
           ctx.stroke();
         }
       } else {
-        rr(ctx, -19, -7, 38, 14, 3);
+        rr(ctx, -19, -6, 38, 12, 3);
         ctx.fillStyle = m.fill;
         ctx.fill();
         ctx.strokeStyle = m.dark;
@@ -671,29 +894,30 @@ export class Renderer {
           ctx.lineTo(16, -2);
           ctx.stroke();
           ctx.beginPath();
-          ctx.moveTo(-16, 3);
-          ctx.lineTo(16, 3);
+          ctx.moveTo(-16, 2);
+          ctx.lineTo(16, 2);
           ctx.stroke();
         }
       }
       ctx.restore();
 
-      ctx.textAlign = 'left';
+      ctx.textAlign = 'center';
       ctx.fillStyle = PALETTE.ink;
-      ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(part.name, btn.x + 54, btn.y + 30);
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(part.name, btn.x + btn.w / 2, btn.y + 52);
       ctx.fillStyle = PALETTE.muted;
-      ctx.font = '500 10px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(part.note, btn.x + 54, btn.y + 47);
-      coin(ctx, btn.x + 59, btn.y + 63, 5);
+      ctx.font = '500 8px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(part.note, btn.x + btn.w / 2, btn.y + 64);
+      coin(ctx, btn.x + btn.w / 2 - 8, btn.y + 76, 4.5);
       ctx.fillStyle = affordable ? PALETTE.accent : PALETTE.danger;
-      ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
-      ctx.fillText(String(part.cost), btn.x + 68, btn.y + 67);
+      ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(String(part.cost), btn.x + btn.w / 2 + 1, btn.y + 80);
 
       ctx.textAlign = 'right';
       ctx.fillStyle = 'rgba(143, 163, 184, 0.7)';
-      ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
-      ctx.fillText(part.key, btn.x + btn.w - 10, btn.y + 18);
+      ctx.font = '600 9px ui-monospace, Menlo, Consolas, monospace';
+      ctx.fillText(part.key, btn.x + btn.w - 7, btn.y + 14);
       ctx.globalAlpha = 1;
     }
 
@@ -764,13 +988,6 @@ export class Renderer {
 
   drawTitle(ctx, world) {
     const frame = world.frame;
-    // Soft wash behind the wordmark only, so the built yard stays visible.
-    const g = ctx.createLinearGradient(0, 40, 0, 300);
-    g.addColorStop(0, 'rgba(7, 12, 18, 0.78)');
-    g.addColorStop(1, 'rgba(7, 12, 18, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 40, VIEW_W, 260);
-
     ctx.textAlign = 'center';
     ctx.save();
     ctx.shadowColor = 'rgba(255, 170, 60, 0.45)';
@@ -795,20 +1012,20 @@ export class Renderer {
     ctx.globalAlpha = 1;
 
     // Controls card, bottom left above the toolbar.
-    this.panel(ctx, 24, 440, 400, 144);
+    this.panel(ctx, 24, 432, 486, 154);
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE.accent;
     ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
-    ctx.fillText('HOW TO PLAY', 44, 466);
+    ctx.fillText('HOW TO PLAY', 44, 458);
     const lines = [
       ['DRAG', 'from a bolt to raise a part'],
-      ['1 – 5', 'pick beam, plank, stone, wheel, motor'],
+      ['1 – 7', 'beam · plank · stone · wheel · motor · balloon · rope'],
       ['SPACE', 'run / pause the machines'],
       ['R / C / ESC', 'reset · next yard · title'],
     ];
-    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
     lines.forEach(([key, text], i) => {
-      const y = 492 + i * 22;
+      const y = 484 + i * 23;
       ctx.fillStyle = PALETTE.accent;
       ctx.fillText(key, 44, y);
       ctx.fillStyle = PALETTE.muted;

@@ -1,6 +1,6 @@
 [
   { "name": "1-title.jpg", "query": "?shot=1&seed=1" },
   { "name": "2-build.jpg", "query": "?shot=2&seed=1" },
-  { "name": "3-collapse.jpg", "query": "?shot=3&seed=1" },
-  { "name": "4-result.jpg", "query": "?shot=4&seed=1" }
+  { "name": "3-launch.jpg", "query": "?shot=3&seed=1" },
+  { "name": "4-collapse.jpg", "query": "?shot=4&seed=1" }
 ]

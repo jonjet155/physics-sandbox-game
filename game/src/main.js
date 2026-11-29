@@ -51,7 +51,7 @@ if (Number.isInteger(shot) && shot >= 1 && shot <= 4) {
   attachInput(canvas, renderer, world);
 
   status.textContent =
-    'Toppleworks. Drag from a bolt to build. Press 1 to 5 to pick a part, space to run, R to reset, C for the next yard.';
+    'Toppleworks. Drag from a bolt to build. Press 1 to 7 to pick a part, space to run, R to reset, C for the next yard.';
 
   let last = performance.now();
   let accumulator = 0;

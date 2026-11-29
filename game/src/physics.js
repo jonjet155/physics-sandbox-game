@@ -54,6 +54,8 @@ export class Body {
     this.tag = opts.tag ?? '';
     this.name = opts.name ?? '';
     this.density = opts.density ?? 0.0015;
+    // Upward acceleration (px/s^2), for balloons. Above gravity, the body rises.
+    this.lift = opts.lift ?? 0;
 
     if (this.shape === 'circle') {
       this.r = opts.r ?? 20;
@@ -459,14 +461,14 @@ export class PhysicsWorld {
         b.av += jAng * b.invInertia;
       }
     } else if (joint.maxTorque > 0) {
-      const relAv = b.av - a.av;
-      const kAng = a.invInertia + b.invInertia;
-      if (kAng > EPS) {
+      // A motor spins its wheel only: the reaction torque is not fed back into
+      // the chassis, so a driven cart accelerates on traction instead of
+      // backflipping off the joint.
+      if (b.invInertia > EPS) {
         const target = joint.motorSpeed;
-        let jAng = (target - relAv) / kAng;
+        let jAng = (target - b.av) / b.invInertia;
         const limit = joint.maxTorque * (1 / 120);
         jAng = clamp(jAng, -limit, limit);
-        a.av -= jAng * a.invInertia;
         b.av += jAng * b.invInertia;
       }
     }
@@ -579,7 +581,7 @@ export class PhysicsWorld {
     const bodies = this.bodies;
     for (const b of bodies) {
       if (b.isStatic) continue;
-      b.vy += this.gravity * dt;
+      b.vy += (this.gravity - b.lift) * dt;
       b.vx *= LINEAR_DAMPING;
       b.vy *= LINEAR_DAMPING;
       b.av *= ANGULAR_DAMPING;

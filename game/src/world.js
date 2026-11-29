@@ -52,13 +52,14 @@ export class GameWorld {
     };
     this.phys.onBreak = (joint, force) => {
       const p = joint.anchorA();
-      this.burst(p.x, p.y, joint.a.material, 12 + Math.min(16, Math.floor(force / 7000)));
+      this.burst(p.x, p.y, joint.a.material, 16 + Math.min(20, Math.floor(force / 6000)));
+      this.smoke(p.x, p.y, 3, 40);
       this.shake = Math.min(10, this.shake + 3);
       this.sound('snap');
     };
     this.phys.onImpact = (x, y, force) => {
-      if (force > 9000 && this.particles.length < 300) {
-        this.dust(x, y, 2 + Math.min(5, Math.floor(force / 14000)), 26);
+      if (force > 6500 && this.particles.length < 420) {
+        this.dust(x, y, 3 + Math.min(7, Math.floor(force / 12000)), 32);
       }
     };
     this.loadChallenge(0);
@@ -232,6 +233,16 @@ export class GameWorld {
       return;
     }
 
+    if (challenge.kind === 'launch') {
+      // A long wooden ramp climbing to the right: the run-up for a wheeled rig.
+      const ramp = floor(800, GROUND_TOP - 95, 520, 18, { material: 'wood' });
+      ramp.angle = -0.36;
+      floor(90, GROUND_TOP - 20, 120, 40, { material: 'stone' });
+      // A low landing bank on the far side, so the jump reads as a jump.
+      floor(1215, GROUND_TOP - 18, 110, 36, { material: 'stone' });
+      return;
+    }
+
     if (challenge.kind === 'demolition') {
       // A stone tower on the right, and a wrecking ball waiting on a ramp.
       const blocks = 5;
@@ -347,16 +358,18 @@ export class GameWorld {
   }
 
   /** The nearest bolt on another part that this new body would weld to. */
-  findSnap(body) {
-    const points = [];
-    if (body.shape === 'circle') {
-      points.push({ x: body.x, y: body.y });
-    } else {
-      const c = Math.cos(body.angle);
-      const s = Math.sin(body.angle);
-      const hw = body.w / 2;
-      points.push({ x: body.x - c * hw, y: body.y - s * hw });
-      points.push({ x: body.x + c * hw, y: body.y + s * hw });
+  findSnap(body, pointsOverride = null) {
+    const points = pointsOverride ? pointsOverride.slice() : [];
+    if (!pointsOverride) {
+      if (body.shape === 'circle') {
+        points.push({ x: body.x, y: body.y });
+      } else {
+        const c = Math.cos(body.angle);
+        const s = Math.sin(body.angle);
+        const hw = body.w / 2;
+        points.push({ x: body.x - c * hw, y: body.y - s * hw });
+        points.push({ x: body.x + c * hw, y: body.y + s * hw });
+      }
     }
     let best = null;
     for (const other of this.phys.bodies) {
@@ -398,22 +411,44 @@ export class GameWorld {
       friction: 0.72,
       restitution: 0.04,
       breakForce: part.breakForce,
+      lift: part.lift ?? 0,
       kind: 'part',
       name: part.name,
     });
-    const snap = this.findSnap(body);
-    if (snap) {
-      const pin = part.shape === 'circle' || snap.other.shape === 'circle';
-      const jointType = part.motor ? 'motor' : pin ? 'revolute' : 'weld';
-      this.addJoint(snap.other, body, snap.anchor, jointType, {
-        breakForce: Math.min(part.breakForce, snap.other.breakForce ?? Infinity),
-        motorSpeed: part.motorSpeed ?? 0,
-        maxTorque: part.maxTorque ?? 0,
-      });
-      this.sound(part.motor ? 'motor' : 'snap');
+    let snapped = 0;
+    if (part.rope) {
+      // A rope knots both ends to whatever part is within reach, tying them together.
+      const ends = body.shape === 'circle'
+        ? [{ x: body.x, y: body.y }]
+        : [
+            { x: body.x - Math.cos(body.angle) * (body.w / 2), y: body.y - Math.sin(body.angle) * (body.w / 2) },
+            { x: body.x + Math.cos(body.angle) * (body.w / 2), y: body.y + Math.sin(body.angle) * (body.w / 2) },
+          ];
+      const tied = new Set();
+      for (const end of ends) {
+        const snap = this.findSnap(body, [end]);
+        if (!snap || tied.has(snap.other)) continue;
+        tied.add(snap.other);
+        this.addJoint(snap.other, body, snap.anchor, 'weld', {
+          breakForce: Math.min(part.breakForce, snap.other.breakForce ?? Infinity),
+        });
+        snapped += 1;
+      }
     } else {
-      this.sound('place');
+      const snap = this.findSnap(body);
+      if (snap) {
+        const pin = part.shape === 'circle' || snap.other.shape === 'circle';
+        const jointType = part.motor ? 'motor' : part.rigid || !pin ? 'weld' : 'revolute';
+        this.addJoint(snap.other, body, snap.anchor, jointType, {
+          breakForce: Math.min(part.breakForce, snap.other.breakForce ?? Infinity),
+          motorSpeed: part.motorSpeed ?? 0,
+          maxTorque: part.maxTorque ?? 0,
+        });
+        snapped = 1;
+      }
     }
+    if (snapped > 0) this.sound(part.motor ? 'motor' : 'snap');
+    else this.sound('place');
     this.state.spent += part.cost;
     this.state.parts += 1;
     this.state.score = this.remaining;
@@ -490,6 +525,15 @@ export class GameWorld {
       return;
     }
 
+    if (kind === 'launch') {
+      // A wheel that is high off the yard and still travelling has left the ramp.
+      const airborne = this.phys.bodies.some(
+        (b) => b.kind === 'part' && b.shape === 'circle' && (b.material === 'steel' || b.material === 'motor') && b.y < GROUND_TOP - 150 && Math.abs(b.vx) > 30,
+      );
+      if (airborne) this.finish('The rig launched clean off the ramp.');
+      return;
+    }
+
     if (kind === 'demolition') {
       const target = this.phys.bodies.find((b) => b.tag === 'target');
       if (target && (target.y > 500 || Math.abs(target.angle) > 0.7)) {
@@ -516,7 +560,7 @@ export class GameWorld {
   // ---------------------------------------------------------------- particles
 
   spawnParticle(p) {
-    if (this.particles.length > 420) this.particles.shift();
+    if (this.particles.length > 560) this.particles.shift();
     this.particles.push({
       x: p.x,
       y: p.y,
@@ -543,8 +587,8 @@ export class GameWorld {
         vx: Math.cos(a) * v,
         vy: Math.sin(a) * v - rng.range(0, 40),
         life: rng.range(0.5, 1.1),
-        size: rng.range(3, 9),
-        color: 'rgba(190, 176, 152, 0.7)',
+        size: rng.range(2, 7),
+        color: 'rgba(188, 160, 122, 0.72)',
         kind: 'dust',
       });
     }
@@ -572,6 +616,22 @@ export class GameWorld {
     this.dust(x, y, Math.ceil(count * 0.7), 40);
   }
 
+  smoke(x, y, count = 3, spread = 34) {
+    const rng = this.rng;
+    for (let i = 0; i < count; i++) {
+      this.spawnParticle({
+        x: x + rng.range(-8, 8),
+        y: y + rng.range(-8, 8),
+        vx: rng.range(-spread * 0.4, spread * 0.4),
+        vy: rng.range(-52, -12),
+        life: rng.range(0.9, 1.8),
+        size: rng.range(7, 14),
+        color: 'rgba(188, 176, 160, 0.36)',
+        kind: 'smoke',
+      });
+    }
+  }
+
   updateParticles(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -580,9 +640,10 @@ export class GameWorld {
         this.particles.splice(i, 1);
         continue;
       }
-      const drag = p.kind === 'dust' ? 0.92 : 0.995;
+      const drag = p.kind === 'dust' ? 0.92 : p.kind === 'smoke' ? 0.96 : 0.995;
       p.vx *= drag;
-      p.vy = p.vy * drag + (p.kind === 'dust' ? 90 : 520) * dt;
+      const pull = p.kind === 'dust' ? 90 : p.kind === 'smoke' ? -46 : 520;
+      p.vy = p.vy * drag + pull * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.angle += p.spin * dt;
@@ -607,6 +668,7 @@ export class GameWorld {
       friction: 0.72,
       restitution: 0.04,
       breakForce: part.breakForce,
+      lift: part.lift ?? 0,
       kind: 'part',
       name: part.name,
     });
